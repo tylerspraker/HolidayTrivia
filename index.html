@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Holiday Multiplayer Trivia</title>
+  <meta name="description" content="Real-time multiplayer holiday trivia (no Christmas)." />
+  <link rel="icon" href="data:," />
+  <style>
+    :root { --gap: 14px; --radius: 14px; --shadow: 0 8px 28px rgba(0,0,0,.08); }
+    * { box-sizing: border-box; }
+    body { font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji";
+           margin: 0; color: #111827; background: #f8fafc; }
+    header { position: sticky; top: 0; backdrop-filter: saturate(180%) blur(6px); background: rgba(255,255,255,.8); border-bottom: 1px solid #e5e7eb; z-index: 10; }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 18px 18px; }
+    h1 { font-size: clamp(20px, 2.4vw, 28px); margin: 0; }
+    main .card { background: #fff; border: 1px solid #e5e7eb; box-shadow: var(--shadow); border-radius: var(--radius); padding: 18px; }
+    .grid { display: grid; gap: var(--gap); }
+    .grid.cols { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+    .row { display: flex; gap: var(--gap); align-items: center; }
+    label { font-weight: 600; font-size: 14px; }
+    input[type="text"], input[type="number"], textarea, select { width: 100%; padding: 12px 12px; border: 1px solid #d1d5db; border-radius: 10px; outline: none; background: #fff; }
+    input:focus, textarea:focus, select:focus { border-color: #111827; box-shadow: 0 0 0 3px rgba(17,24,39,.1); }
+    button { appearance: none; cursor: pointer; border: 1px solid #111827; background: #111827; color: #fff; padding: 10px 14px; border-radius: 12px; font-weight: 700; }
+    button.secondary { background: #fff; color: #111827; }
+    button.ghost { border: 1px dashed #9ca3af; background: transparent; color: #374151; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .pill { display:inline-flex; align-items:center; gap:6px; padding: 6px 10px; border-radius: 999px; background:#eef2ff; color:#3730a3; font-weight:700; font-size:12px; }
+    .muted { color:#6b7280; }
+    .success { color:#065f46; }
+    .danger { color:#991b1b; }
+    .center { text-align:center; }
+    .hidden { display:none !important; }
+    .list { list-style:none; padding:0; margin:0; }
+    .list li { padding: 10px 12px; border: 1px solid #e5e7eb; border-radius: 12px; margin-bottom: 10px; background:#fff; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+    .kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono"; font-size: 12px; padding: 2px 6px; border: 1px solid #d1d5db; border-bottom-width: 3px; border-radius: 6px; background:#fff; }
+    .footer { color:#6b7280; font-size:12px; }
+  </style>
+  <!--
+  ===================== GITHUB PAGES + FIREBASE QUICK START =====================
+  1) Create a Firebase project → Build → Realtime Database → Create Database (test rules OK while testing).
+     - Settings → Project settings → Your apps → Web app → Register app (no hosting needed).
+     - Copy the web app config and paste into the CONFIG section below.
+     - Realtime Database Rules (for quick prototypes; tighten later):
+       {
+         "rules": {
+           "rooms": {
+             ".read": true,
+             ".write": true
+           }
+         }
+       }
+     ⚠ For production, restrict writes/reads per room with security rules.
+
+  2) GitHub Pages: create a repo, add these files (index.html, .nojekyll, README.md), push, enable Pages in Settings → Pages → Source: main / root.
+
+  3) Open your GitHub Pages URL. Create a room code (e.g., 4-6 letters), enter a display name, click Join/Create. First player is host.
+
+  4) Host presses Start Game. First correct submitted answer per question wins the round (atomic via transaction). 20 questions included (non‑Christmas).
+
+  5) Optional: set a custom room code in the URL hash #ROOM and click Join to auto-fill.
+  ============================================================================
+  -->
+</head>
+<body>
+  <header>
+    <div class="wrap row" style="justify-content:space-between;">
+      <div class="row" style="gap:10px;">
+        <h1>Holiday Multiplayer Trivia</h1>
+        <span id="room-pill" class="pill hidden">Room: <span id="room-pill-code" class="mono"></span></span>
+      </div>
+      <div class="row">
+        <button id="startGameBtn" class="hidden" title="Host only">Start Game</button>
+        <button id="nextBtn" class="hidden secondary" title="Host only">Next</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap grid" style="margin-top:14px; margin-bottom: 60px;">
+    <!-- JOIN / CREATE -->
+    <section id="join" class="card">
+      <h2>Join or Create a Room</h2>
+      <div class="grid cols">
+        <div>
+          <label for="name">Display Name</label>
+          <input id="name" type="text" maxlength="20" placeholder="e.g., FirecrackerFox" />
+        </div>
+        <div>
+          <label for="roomCode">Room Code</label>
+          <input id="roomCode" type="text" maxlength="10" placeholder="e.g., FALL22" />
+        </div>
+      </div>
+      <div class="row" style="margin-top: 12px;">
+        <button id="joinBtn">Join / Create Room</button>
+        <button id="copyLinkBtn" class="secondary" title="Share with friends">Copy Invite Link</button>
+      </div>
+      <p class="muted" style="margin-top:8px;">Tip: Share the room link. First player becomes host.</p>
+    </section>
+
+    <!-- LOBBY -->
+    <section id="lobby" class="card hidden">
+      <div class="row" style="justify-content:space-between;">
+        <h2>Lobby</h2>
+        <span class="muted">Waiting for host to start…</span>
+      </div>
+      <ul id="playersList" class="list"></ul>
+    </section>
+
+    <!-- GAME -->
+    <section id="game" class="card hidden">
+      <div class="row" style="justify-content:space-between; align-items:flex-start;">
+        <div>
+          <div class="muted">Question <span id="qIndex">1</span> of <span id="qTotal">20</span></div>
+          <h2 id="qText" style="margin-top:6px;">—</h2>
+        </div>
+        <div style="text-align:right;">
+          <div class="muted">First correct answer wins the round</div>
+          <div id="roundStatus" class="success"></div>
+        </div>
+      </div>
+      <div class="grid cols" style="margin-top:10px; align-items:end;">
+        <div>
+          <label for="answer">Your Answer</label>
+          <input id="answer" type="text" placeholder="Type your answer" autocomplete="off" />
+        </div>
+        <div>
+          <label>&nbsp;</label>
+          <button id="submitBtn">Submit</button>
+        </div>
+      </div>
+      <div style="margin-top:14px;">
+        <h3>Scores</h3>
+        <ul id="scores" class="list"></ul>
+      </div>
+    </section>
+
+    <!-- RESULTS -->
+    <section id="results" class="card hidden">
+      <h2>Results</h2>
+      <p id="winnerText" class="success"></p>
+      <h3>Final Scores</h3>
+      <ul id="finalScores" class="list"></ul>
+      <div class="row">
+        <button id="restartBtn" class="secondary">Restart (same room)</button>
+      </div>
+    </section>
+
+    <p class="footer">Client-only prototype using Firebase Realtime Database. For production, lock down security rules and obfuscate correct answers server-side.</p>
+  </main>
+
+  <!-- Firebase SDK (Modular via CDN) -->
+  <script type="module">
+    // ======= CONFIG: paste your Firebase web app config here =======
+    const firebaseConfig = {
+      apiKey: "YOUR_API_KEY",
+      authDomain: "YOUR_AUTH_DOMAIN",
+      databaseURL: "YOUR_DB_URL",
+      projectId: "YOUR_PROJECT_ID",
+      storageBucket: "YOUR_BUCKET",
+      messagingSenderId: "YOUR_SENDER_ID",
+      appId: "YOUR_APP_ID"
+    };
+
+    // ======= Questions (non-Christmas holiday themed) =======
+    const QUESTIONS = [
+      { q: "Festival of Lights celebrated by Jewish communities lasting eight nights?", a: ["hanukkah", "chanukah", "chanukkah"] },
+      { q: "South Asian festival known for fireworks, lamps, and sweets, celebrating light over darkness.", a: ["diwali", "deepavali"] },
+      { q: "Seven-day African American celebration founded by Maulana Karenga in 1966.", a: ["kwanzaa"] },
+      { q: "Spring festival of colors in India marked by throwing powdered pigments.", a: ["holi"] },
+      { q: "Persian New Year celebrated at the spring equinox.", a: ["nowruz", "norooz", "navruz"] },
+      { q: "Holiday honoring ancestors with altars (ofrendas) and marigolds in Mexico.", a: ["día de los muertos", "dia de los muertos", "day of the dead"] },
+      { q: "Holiday in the U.S. featuring turkey and gratitude, fourth Thursday in November.", a: ["thanksgiving"] },
+      { q: "Chinese lunar holiday marked by lanterns and mooncakes in mid-autumn.", a: ["mid-autumn festival", "moon festival", "zhongqiu", "zhongqiu jie"] },
+      { q: "Muslim festival marking the end of Ramadan.", a: ["eid al-fitr", "eid", "eid ul fitr"] },
+      { q: "Muslim festival commemorating the willingness of Ibrahim to sacrifice his son.", a: ["eid al-adha", "eid ul adha", "bakrid", "bakrid"] },
+      { q: "Celtic-origin holiday on October 31 featuring costumes and jack-o'-lanterns.", a: ["halloween", "all hallows' eve", "all hallows eve"] },
+      { q: "East Asian lunar new year widely celebrated with red envelopes and lion dances.", a: ["lunar new year", "chinese new year", "spring festival"] },
+      { q: "Irish holiday on March 17 associated with shamrocks and the color green.", a: ["st patrick's day", "saint patrick's day", "st patricks day"] },
+      { q: "Japanese holiday in early May celebrating children’s health and happiness.", a: ["children's day", "kodomo no hi"] },
+      { q: "Harvest festival in Korea featuring songpyeon and family gatherings.", a: ["chuseok"] },
+      { q: "Jewish spring holiday commemorating the Exodus from Egypt.", a: ["passover", "pesach"] },
+      { q: "Hindu festival celebrating the birth of Lord Krishna.", a: ["janmashtami", "krishna janmashtami", "gokulashtami"] },
+      { q: "Scottish celebration welcoming the new year on December 31.", a: ["hogmanay"] },
+      { q: "Buddhist celebration of Buddha’s birth, enlightenment, and death (varies by country).",
+        a: ["vesak", "buddha day", "buddha's birthday"] },
+      { q: "U.S. holiday honoring civil rights leader born January 15, observed third Monday of January.", a: ["martin luther king jr day", "mlk day"] }
+    ];
+
+    // ========= Firebase init =========
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-app.js";
+    import { getDatabase, ref, get, set, update, onValue, runTransaction, serverTimestamp, onDisconnect } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-database.js";
+    import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-auth.js";
+
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+    const auth = getAuth(app);
+
+    // ========= DOM =========
+    const $ = (sel) => document.querySelector(sel);
+    const el = {
+      join: $('#join'), lobby: $('#lobby'), game: $('#game'), results: $('#results'),
+      name: $('#name'), roomCode: $('#roomCode'), joinBtn: $('#joinBtn'), copyLinkBtn: $('#copyLinkBtn'),
+      startGameBtn: $('#startGameBtn'), nextBtn: $('#nextBtn'), restartBtn: $('#restartBtn'),
+      playersList: $('#playersList'), scores: $('#scores'), finalScores: $('#finalScores'),
+      qText: $('#qText'), qIndex: $('#qIndex'), qTotal: $('#qTotal'), roundStatus: $('#roundStatus'),
+      answer: $('#answer'), submitBtn: $('#submitBtn'),
+      roomPill: $('#room-pill'), roomPillCode: $('#room-pill-code'),
+      winnerText: $('#winnerText')
+    };
+
+    // ========= State =========
+    let me = { id: null, name: null, room: null, isHost: false, lastSubmitAt: 0 };
+
+    // Prefill from URL hash
+    if (location.hash) {
+      const code = decodeURIComponent(location.hash.slice(1)).toUpperCase();
+      if (code) el.roomCode.value = code;
+    }
+
+    // Anon auth
+    signInAnonymously(auth).catch(console.error);
+
+    onAuthStateChanged(auth, async (user) => {
+      if (!user) return;
+      me.id = user.uid;
+    });
+
+    // ========= Helpers =========
+    const codeKey = (s) => (s || '').trim().toUpperCase();
+    const nameKey = (s) => (s || '').trim().slice(0, 20);
+    const show = (x) => x.classList.remove('hidden');
+    const hide = (x) => x.classList.add('hidden');
+
+    function setStage(stage) {
+      ['join','lobby','game','results'].forEach(id => hide(el[id]));
+      if (stage === 'lobby') show(el.lobby);
+      if (stage === 'playing') show(el.game);
+      if (stage === 'ended') show(el.results);
+      if (stage === 'join') show(el.join);
+    }
+
+    function isAnswerCorrect(userInput, acceptable) {
+      const norm = (s) => s.normalize('NFKD').replace(/[\p{Diacritic}]/gu, '').replace(/[^a-z0-9\s'-]/gi, '').trim().toLowerCase();
+      const ui = norm(userInput);
+      return acceptable.some(a => norm(a) === ui);
+    }
+
+    function copyInvite() {
+      const code = codeKey(el.roomCode.value);
+      const url = `${location.origin}${location.pathname}#${encodeURIComponent(code)}`;
+      navigator.clipboard.writeText(url).then(() => {
+        el.copyLinkBtn.textContent = 'Link Copied!';
+        setTimeout(() => (el.copyLinkBtn.textContent = 'Copy Invite Link'), 1500);
+      });
+    }
+
+    el.copyLinkBtn.addEventListener('click', copyInvite);
+
+    // ========= Join/Create =========
+    el.joinBtn.addEventListener('click', async () => {
+      const name = nameKey(el.name.value);
+      const code = codeKey(el.roomCode.value);
+      if (!name || !code) return alert('Enter a display name and room code.');
+
+      me.name = name; me.room = code;
+      location.hash = `#${encodeURIComponent(code)}`;
+      el.roomPillCode.textContent = code; show(el.roomPill);
+
+      const roomRef = ref(db, `rooms/${code}`);
+      const snap = await get(roomRef);
+
+      if (!snap.exists()) {
+        // Create room
+        await set(roomRef, {
+          createdAt: Date.now(),
+          hostId: me.id,
+          stage: 'lobby',
+          currentIndex: 0,
+          roundWinner: null,
+          players: { [me.id]: { name: me.name, score: 0, joinedAt: Date.now() } },
+          questions: QUESTIONS.map(x => ({ q: x.q, a: x.a }))
+        });
+        me.isHost = true; show(el.startGameBtn); hide(el.nextBtn);
+      } else {
+        const data = snap.val();
+        me.isHost = data.hostId === me.id;
+        await update(ref(db, `rooms/${code}/players/${me.id}`), { name: me.name, score: data.players?.[me.id]?.score || 0, joinedAt: Date.now() });
+        if (me.isHost) { show(el.startGameBtn); if (data.stage==='playing') show(el.nextBtn); }
+      }
+
+      // Auto cleanup on disconnect
+      onDisconnect(ref(db, `rooms/${code}/players/${me.id}`)).remove();
+
+      subscribeToRoom(code);
+      setStage('lobby');
+    });
+
+    // ========= Subscriptions =========
+    let unsub = null;
+
+    function subscribeToRoom(code) {
+      if (unsub) unsub();
+      const roomRef = ref(db, `rooms/${code}`);
+      const off = onValue(roomRef, (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.val();
+
+        // host status
+        me.isHost = data.hostId === me.id;
+        if (me.isHost) show(el.startGameBtn); else hide(el.startGameBtn);
+
+        renderLobby(data);
+        renderGame(data);
+        renderResults(data);
+
+        if (data.stage === 'lobby') setStage('lobby');
+        if (data.stage === 'playing') setStage('playing');
+        if (data.stage === 'ended') setStage('ended');
+
+        // Toggle Next visibility
+        if (me.isHost && data.stage === 'playing') show(el.nextBtn); else hide(el.nextBtn);
+      });
+      unsub = () => off();
+    }
+
+    function renderLobby(data) {
+      if (!data.players) return;
+      el.playersList.innerHTML = '';
+      Object.entries(data.players).sort((a,b)=> (a[1].joinedAt||0)-(b[1].joinedAt||0)).forEach(([id, p]) => {
+        const li = document.createElement('li');
+        li.innerHTML = `<strong>${escapeHtml(p.name)}</strong> ${id===data.hostId?'<span class="pill">Host</span>':''}`;
+        el.playersList.appendChild(li);
+      });
+    }
+
+    function renderGame(data) {
+      if (data.stage !== 'playing') return;
+      const idx = data.currentIndex || 0;
+      const q = data.questions?.[idx];
+      el.qTotal.textContent = data.questions?.length || QUESTIONS.length;
+      el.qIndex.textContent = String(idx + 1);
+      el.qText.textContent = q ? q.q : '—';
+
+      // Round status
+      if (data.roundWinner) {
+        const winner = data.players?.[data.roundWinner]?.name || '—';
+        el.roundStatus.textContent = `Round won by ${winner}`;
+        el.answer.disabled = true; el.submitBtn.disabled = true;
+      } else {
+        el.roundStatus.textContent = '';
+        el.answer.disabled = false; el.submitBtn.disabled = false;
+      }
+
+      // Scores
+      el.scores.innerHTML = '';
+      Object.entries(data.players || {}).sort((a,b)=> (b[1].score||0)-(a[1].score||0)).forEach(([id, p]) => {
+        const li = document.createElement('li');
+        li.innerHTML = `<strong>${escapeHtml(p.name)}</strong> — <span class="mono">${p.score||0}</span>`;
+        el.scores.appendChild(li);
+      });
+    }
+
+    function renderResults(data) {
+      if (data.stage !== 'ended') return;
+      const players = Object.entries(data.players||{}).map(([id,p])=>({id,...p}));
+      players.sort((a,b)=> (b.score||0)-(a.score||0));
+      const top = players[0]?.score || 0;
+      const winners = players.filter(p => (p.score||0)===top).map(p=>p.name);
+      el.winnerText.textContent = winners.length>1 ? `It's a tie! Winners: ${winners.join(', ')}` : `Winner: ${winners[0]||'—'}`;
+
+      el.finalScores.innerHTML = '';
+      players.forEach((p,i)=>{
+        const li = document.createElement('li');
+        li.innerHTML = `#${i+1} — <strong>${escapeHtml(p.name)}</strong> <span class="mono">${p.score||0}</span>`;
+        el.finalScores.appendChild(li);
+      });
+    }
+
+    // ========= Host actions =========
+    el.startGameBtn.addEventListener('click', async () => {
+      if (!me.isHost || !me.room) return;
+      const roomRef = ref(db, `rooms/${me.room}`);
+      const snap = await get(roomRef);
+      if (!snap.exists()) return;
+      const qlen = (snap.val().questions || QUESTIONS).length;
+      await update(roomRef, { stage: 'playing', currentIndex: 0, roundWinner: null, startedAt: serverTimestamp() });
+      el.answer.focus();
+      el.qTotal.textContent = String(qlen);
+    });
+
+    el.nextBtn.addEventListener('click', async () => {
+      if (!me.isHost || !me.room) return;
+      const roomRef = ref(db, `rooms/${me.room}`);
+      await runTransaction(ref(db, `rooms/${me.room}/currentIndex`), (curr) => (typeof curr === 'number' ? curr + 1 : 1));
+      await update(roomRef, { roundWinner: null });
+    });
+
+    el.restartBtn.addEventListener('click', async () => {
+      if (!me.room) return;
+      const roomRef = ref(db, `rooms/${me.room}`);
+      await update(roomRef, { stage: 'lobby', currentIndex: 0, roundWinner: null });
+      setStage('lobby');
+    });
+
+    // ========= Answer submit =========
+    el.submitBtn.addEventListener('click', async () => {
+      if (!me.room) return;
+      const now = Date.now();
+      if (now - me.lastSubmitAt < 500) return; // basic spam guard
+      me.lastSubmitAt = now;
+
+      const roomRef = ref(db, `rooms/${me.room}`);
+      const snap = await get(roomRef);
+      if (!snap.exists()) return;
+      const data = snap.val();
+      if (data.stage !== 'playing') return;
+      if (data.roundWinner) return; // someone already won
+
+      const idx = data.currentIndex || 0;
+      const q = data.questions?.[idx];
+      const val = (el.answer.value || '').trim();
+      if (!val) return;
+
+      if (isAnswerCorrect(val, q.a || [])) {
+        // Try to claim the round with a transaction.
+        const winnerRef = ref(db, `rooms/${me.room}/roundWinner`);
+        await runTransaction(winnerRef, (curr) => {
+          if (curr) return; // already taken
+          return me.id; // claim
+        }, { applyLocally: false }).then(async (res) => {
+          if (res.committed && res.snapshot.val() === me.id) {
+            // Increment score atomically
+            await runTransaction(ref(db, `rooms/${me.room}/players/${me.id}/score`), (curr) => (typeof curr === 'number' ? curr + 1 : 1));
+          }
+        });
+      }
+
+      el.answer.value = '';
+      el.answer.focus();
+
+      // Auto-advance to results when done
+      const nextIndex = (data.currentIndex || 0) + 1;
+      const total = (data.questions || QUESTIONS).length;
+      if (nextIndex >= total && data.roundWinner) {
+        if (me.isHost) await update(roomRef, { stage: 'ended' });
+      }
+    });
+
+    // ENTER key submits
+    el.answer.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') el.submitBtn.click();
+    });
+
+    // ========= Utils =========
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+    }
+
+    // Accessibility niceties
+    document.addEventListener('keydown', (e) => {
+      if (e.key === '/' && document.activeElement !== el.answer && !['INPUT','TEXTAREA'].includes(document.activeElement.tagName)) {
+        e.preventDefault(); el.answer.focus();
+      }
+    });
+  </script>
+</body>
+</html>
